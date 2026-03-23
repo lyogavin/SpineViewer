@@ -93,6 +93,11 @@ namespace SpineViewerCLI
             AllowMultipleArgumentsPerToken = true,
         };
 
+        public Option<bool> OptUseFullBounds { get; } = new("--use-full-bounds")
+        {
+            Description = "Compute viewport bounds from the full model (all slots) before disabling slots, so disabled slots do not affect the viewport.",
+        };
+
         public Option<bool> OptDisableTrackLoop { get; } = new("--disable-track-loop")
         {
             Description = "Disable track animation looping. When disabled, all track animations will play only once.",
@@ -311,6 +316,19 @@ namespace SpineViewerCLI
                 }
             }
 
+            // 时间轴处理
+            var warmup = result.GetValue(OptWarmUp);
+            spine.Update(warmup < 0 ? spine.GetAnimationMaxDuration() : warmup);
+            spine.Update(result.GetValue(OptTime));
+
+            // Pre-compute bounds from full model before disabling slots (if requested)
+            SFML.Graphics.FloatRect? precomputedBounds = null;
+            if (result.GetValue(OptUseFullBounds) && result.GetValue(OptDisableSlots)?.Length > 0)
+            {
+                var formatType = (int)result.GetValue(OptFormat) >> 8;
+                precomputedBounds = formatType == 0x01 ? spine.GetCurrentBounds() : spine.GetAnimationBounds(result.GetValue(OptFps));
+            }
+
             // 设置需要屏蔽的插槽
             foreach (var name in result.GetValue(OptDisableSlots))
             {
@@ -322,12 +340,7 @@ namespace SpineViewerCLI
 
             // TODO: 设置要启用的插槽
 
-            // 时间轴处理
-            var warmup = result.GetValue(OptWarmUp);
-            spine.Update(warmup < 0 ? spine.GetAnimationMaxDuration() : warmup);
-            spine.Update(result.GetValue(OptTime));
-
-            using var exporter = GetExporterFilledWithArgs(result, spine);
+            using var exporter = GetExporterFilledWithArgs(result, spine, precomputedBounds);
 
             // 创建输出目录
             string output = Path.GetFullPath(result.GetValue(OptOutput));
@@ -359,14 +372,14 @@ namespace SpineViewerCLI
             _logger.Info($"{spine.SkelPath} export completed");
         }
 
-        private BaseExporter GetExporterFilledWithArgs(ParseResult result, SpineObject spine)
+        private BaseExporter GetExporterFilledWithArgs(ParseResult result, SpineObject spine, SFML.Graphics.FloatRect? precomputedBounds = null)
         {
             var formatType = (int)result.GetValue(OptFormat) >> 8;
 
             // 根据模型获取自动分辨率和视区参数
             var maxResolution = result.GetValue(OptMaxResolution);
             var margin = result.GetValue(OptMargin);
-            var bounds = formatType == 0x01 ? spine.GetCurrentBounds() : spine.GetAnimationBounds(result.GetValue(OptFps));
+            var bounds = precomputedBounds ?? (formatType == 0x01 ? spine.GetCurrentBounds() : spine.GetAnimationBounds(result.GetValue(OptFps)));
             var resolution = new SFML.System.Vector2u((uint)bounds.Size.X, (uint)bounds.Size.Y);
             if (resolution.X >= maxResolution || resolution.Y >= maxResolution)
             {
